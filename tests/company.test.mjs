@@ -174,6 +174,14 @@ test("company migration, invitations, roles and tenant isolation", async () => {
       await db.query("select public.set_customer_commission($1,$2,$3,10)", [owner,id,viewer]);
     }
     assert.equal(Number(await scalar("select sum(total) from public.dashboard_commissions($1)", [owner])),450);
+    await db.exec("reset role");
+    await db.exec(readFileSync(new URL("../supabase/migrations/20261201120000_customer_eventuell.sql", import.meta.url), "utf8"));
+    await login(owner);
+    assert.equal(await scalar("select count(*)::int from public.customers where eventuell"), 0);
+    assert.equal(Number(await scalar("select sum(total) from public.dashboard_commissions($1)", [owner])),450);
+    await db.query("update public.customers set eventuell = true where id = 'bonus-first'");
+    assert.equal(Number(await scalar("select sum(total) from public.dashboard_commissions($1)", [owner])),200);
+    await db.query("update public.customers set eventuell = false where id = 'bonus-first'");
     await db.query("select public.set_member_pages($1,$2,array['calculator'])", [owner, viewer]);
     await login(viewer);
     assert.equal(await scalar("select count(*)::int from public.customers"),0);

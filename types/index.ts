@@ -114,6 +114,8 @@ export interface CompanyProfile {
     notes?: string;
     logoUrl?: string;
     commissionEnabled?: boolean;
+    /** Noch nicht fix: wird angezeigt, zählt aber nicht in Umsatz/MRR. */
+    eventuell?: boolean;
     createdAt: string;
     updatedAt: string;
   }

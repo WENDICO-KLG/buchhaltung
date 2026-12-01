@@ -73,3 +73,5 @@ export function lastDayOfMonth(monthKey: string) {
   const [year, month] = monthKey.split("-").map(Number);
   return `${monthKey}-${pad(new Date(year, month, 0).getDate())}`;
 }
+/** Kunden, die in Umsatz-, MRR- und Gewinnzahlen zählen ("eventuell" markierte nicht). */
+export const countedCustomers = <T extends { eventuell?: boolean }>(customers: T[]) => customers.filter((customer) => !customer.eventuell);

@@ -9,14 +9,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Amount, Stat } from "@/components/ui/stat";
 import { ErrorNote, Field, FieldGroup, fieldLabel, FormDialog } from "@/app/prospects/_components/form-dialog";
 import contactStyles from "@/app/prospects/pipeline.module.css";
-import { createCustomer, deleteCustomer, getCustomers, updateCustomer, uploadCustomerLogo, setCustomerCommissionEnabled } from "@/lib/storage";
+import { createCustomer, deleteCustomer, getCustomers, updateCustomer, uploadCustomerLogo, setCustomerCommissionEnabled, setCustomerEventuell } from "@/lib/storage";
 import { getActiveCompany } from "@/lib/company";
 import { supabase } from "@/lib/supabase";
-import { customerOneTimeRevenue, customerRecurringRevenue, formatCurrency, isRecurringActive, monthKeysBetween, todayKey } from "@/lib/utils";
+import { countedCustomers, customerOneTimeRevenue, customerRecurringRevenue, formatCurrency, isRecurringActive, monthKeysBetween, todayKey } from "@/lib/utils";
 import type { Customer, RecurringInterval } from "@/types";
 
 type CustomerForm = Omit<Customer, "id" | "createdAt" | "updatedAt" | "logoUrl">;
-const emptyForm: CustomerForm = { companyName: "", contactName: "", email: "", phone: "", address: "", project: "", recurringRevenue: 0, billingInterval: "monthly", billingStartDate: "", billingEndDate: "", oneTimeRevenue: 0, oneTimeRevenueDate: "", notes: "" };
+const emptyForm: CustomerForm = { companyName: "", contactName: "", email: "", phone: "", address: "", project: "", recurringRevenue: 0, billingInterval: "monthly", billingStartDate: "", billingEndDate: "", oneTimeRevenue: 0, oneTimeRevenueDate: "", notes: "", eventuell: false };
+type StatusFilter = "all" | "fix" | "eventuell";
+const statusFilters: [StatusFilter, string][] = [["all", "Alle"], ["fix", "Fix"], ["eventuell", "Eventuell"]];
 const formatMonth = (date: string, month: "short" | "long" = "short") => new Date(`${date.slice(0, 7)}-01T12:00:00`).toLocaleDateString("de-CH", { month, year: "numeric" });
 const formatDate = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString("de-CH");
 const intervalLabel: Record<RecurringInterval, string> = { monthly: "Monatlich", yearly: "Jährlich" };
@@ -39,6 +41,8 @@ export default function CustomersPage() {
   const [manageCommission, setManageCommission] = useState(false);
   const [commissionStates, setCommissionStates] = useState<Record<string,boolean>>({});
   const [commissionBusy, setCommissionBusy] = useState<string>();
+  const [eventuellBusy, setEventuellBusy] = useState<string>();
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
   useEffect(() => {
     getActiveCompany().then(async (company) => {
@@ -57,20 +61,31 @@ export default function CustomersPage() {
     finally { setCommissionBusy(undefined); }
   }
 
+  async function toggleEventuell(id: string, eventuell: boolean) {
+    setEventuellBusy(id); setError("");
+    try { await setCustomerEventuell(id, eventuell); setCustomers((current) => current.map((customer) => customer.id === id ? { ...customer, eventuell } : customer)); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "Status konnte nicht gespeichert werden."); }
+    finally { setEventuellBusy(undefined); }
+  }
+
   useEffect(() => { getCustomers().then(setCustomers).catch((cause) => setError(cause instanceof Error ? cause.message : "Kunden konnten nicht geladen werden.")).finally(() => setLoaded(true)); }, []);
 
   const year = Number(todayKey().slice(0, 4));
   const totals = useMemo(() => {
     const currentMonth = todayKey().slice(0, 7);
     const yearMonths = monthKeysBetween(`${year}-01`, `${year}-12`);
-    const averageMonthly = customers.reduce((sum, customer) => isRecurringActive(customer.billingStartDate, customer.billingEndDate, currentMonth) ? sum + (customer.billingInterval === "yearly" ? customer.recurringRevenue / 12 : customer.recurringRevenue) : sum, 0);
-    const oneTime = customers.reduce((sum, customer) => sum + customerOneTimeRevenue(customer, `${year}-01-01`, `${year}-12-31`), 0);
-    const recurringYear = customers.reduce((sum, customer) => sum + yearMonths.reduce((monthSum, key) => monthSum + customerRecurringRevenue(customer, key), 0), 0);
-    return { averageMonthly, oneTime, annual: recurringYear + oneTime };
+    const counted = countedCustomers(customers);
+    const tentative = customers.filter((customer) => customer.eventuell);
+    const monthlyValue = (customer: Customer) => isRecurringActive(customer.billingStartDate, customer.billingEndDate, currentMonth) ? (customer.billingInterval === "yearly" ? customer.recurringRevenue / 12 : customer.recurringRevenue) : 0;
+    const averageMonthly = counted.reduce((sum, customer) => isRecurringActive(customer.billingStartDate, customer.billingEndDate, currentMonth) ? sum + (customer.billingInterval === "yearly" ? customer.recurringRevenue / 12 : customer.recurringRevenue) : sum, 0);
+    const oneTime = counted.reduce((sum, customer) => sum + customerOneTimeRevenue(customer, `${year}-01-01`, `${year}-12-31`), 0);
+    const recurringYear = counted.reduce((sum, customer) => sum + yearMonths.reduce((monthSum, key) => monthSum + customerRecurringRevenue(customer, key), 0), 0);
+    return { averageMonthly, oneTime, annual: recurringYear + oneTime, tentativeCount: tentative.length, tentativeMonthly: tentative.reduce((sum, customer) => sum + monthlyValue(customer), 0) };
   }, [customers, year]);
+  const visibleCustomers = useMemo(() => statusFilter === "all" ? customers : customers.filter((customer) => statusFilter === "eventuell" ? customer.eventuell : !customer.eventuell), [customers, statusFilter]);
 
   function edit(customer: Customer) {
-    setForm({ companyName: customer.companyName, contactName: customer.contactName ?? "", email: customer.email ?? "", phone: customer.phone ?? "", address: customer.address ?? "", project: customer.project ?? "", recurringRevenue: customer.recurringRevenue, billingInterval: customer.billingInterval, billingStartDate: customer.billingStartDate ?? "", billingEndDate: customer.billingEndDate ?? "", oneTimeRevenue: customer.oneTimeRevenue, oneTimeRevenueDate: customer.oneTimeRevenueDate ?? "", notes: customer.notes ?? "" });
+    setForm({ companyName: customer.companyName, contactName: customer.contactName ?? "", email: customer.email ?? "", phone: customer.phone ?? "", address: customer.address ?? "", project: customer.project ?? "", recurringRevenue: customer.recurringRevenue, billingInterval: customer.billingInterval, billingStartDate: customer.billingStartDate ?? "", billingEndDate: customer.billingEndDate ?? "", oneTimeRevenue: customer.oneTimeRevenue, oneTimeRevenueDate: customer.oneTimeRevenueDate ?? "", notes: customer.notes ?? "", eventuell: customer.eventuell ?? false });
     setEditingId(customer.id); setShowForm(true); setError("");
   }
   function reset() { setForm(emptyForm); setEditingId(undefined); setShowForm(false); setError(""); }
@@ -112,11 +127,14 @@ export default function CustomersPage() {
             <Stat label={`Jahreswert ${year}`} hint="Wiederkehrend nach Zeitraum + einmalig" value={formatCurrency(totals.annual)}/>
           </div>
         </div> : <div className="max-w-md"><Skeleton className="w-40"/><Skeleton className="mt-4 h-14 w-full"/><Skeleton className="mt-4 w-52"/></div>}
+        {loaded && totals.tentativeCount > 0 && <p className="mt-6 border-t border-dashed border-[var(--line)] pt-4 text-sm text-[var(--muted)]">Ohne {totals.tentativeCount} {totals.tentativeCount === 1 ? "eventuellen Kunden" : "eventuelle Kunden"} – potenziell weitere <span className="money">{formatCurrency(totals.tentativeMonthly)}</span> / Monat, nicht in Umsatz und Übersicht gezählt.</p>}
       </section>
+
+      {loaded && customers.some((customer) => customer.eventuell) && <div role="group" aria-label="Status" className="pill-track mt-6 max-sm:w-full [&>button]:max-sm:flex-1">{statusFilters.map(([value, label]) => <button key={value} aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)} className={statusFilter === value ? "filter-active" : "filter"}>{label}</button>)}</div>}
 
       <div className="panel mt-6 px-5 py-2 sm:px-7">
         {!loaded ? <div className="space-y-6 py-5">{[0, 1, 2, 3].map((row) => <Skeleton key={row} className="h-14"/>)}</div>
-          : customers.length ? customers.map((customer) => <article key={customer.id} className="grid grid-cols-1 gap-x-8 gap-y-4 border-t border-[var(--line)] py-5 first:border-t-0 md:grid-cols-2 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1.15fr)_minmax(0,.9fr)_auto] xl:py-6">
+          : visibleCustomers.length ? visibleCustomers.map((customer) => <article key={customer.id} data-eventuell={customer.eventuell || undefined} className="grid grid-cols-1 gap-x-8 gap-y-4 border-t border-[var(--line)] py-5 first:border-t-0 data-[eventuell]:-mx-3 data-[eventuell]:my-2 data-[eventuell]:rounded-2xl data-[eventuell]:border-2 data-[eventuell]:border-dashed data-[eventuell]:px-3 data-[eventuell]:opacity-70 data-[eventuell]:first:border-t-2 md:grid-cols-2 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1.15fr)_minmax(0,.9fr)_auto] xl:py-6">
             <div className="flex min-w-0 items-start gap-4">
               <label title="Logo hochladen" className={`group relative flex h-14 w-14 flex-none cursor-pointer items-center justify-center overflow-hidden rounded-full p-2 text-[var(--muted)] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--primary)] ${customer.logoUrl ? "bg-white" : "shadow-[var(--edge-shadow)] [background:var(--glass-round)]"}`}>
                 {/* eslint-disable-next-line @next/next/no-img-element -- public Supabase logo URL */}
@@ -125,7 +143,7 @@ export default function CustomersPage() {
                 <input type="file" aria-label={`Logo für ${customer.companyName} hochladen`} accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; if (file) uploadLogo(customer.id, file); event.target.value = ""; }}/>
               </label>
               <div className="min-w-0">
-                <h2 className="text-base font-semibold leading-snug [overflow-wrap:anywhere]">{customer.companyName}</h2>
+                <h2 className="text-base font-semibold leading-snug [overflow-wrap:anywhere]">{customer.companyName}{customer.eventuell && <span title="Noch nicht fix – zählt nicht in Umsatz und Übersicht" className="ml-2 inline-block rounded-full border border-dashed border-[var(--muted)] px-2 py-0.5 align-middle text-[11px] font-medium uppercase tracking-wide text-[var(--muted)]">Eventuell</span>}</h2>
                 <p className="mt-0.5 text-sm text-[var(--muted)]">{customer.contactName || "Keine Kontaktperson"}</p>
                 {customer.project && <p className="mt-1 text-sm">{customer.project}</p>}
                 {customer.notes && <p className="mt-2 text-[13.5px] text-[var(--muted)]">{customer.notes}</p>}
@@ -140,13 +158,14 @@ export default function CustomersPage() {
               {customer.phone && <a href={`tel:${customer.phone}`} className={`${contactStyles.contact} money`}><Phone aria-hidden size={15} strokeWidth={1.6} className="flex-none"/><span>{customer.phone}</span></a>}
             </div>
             <div className="flex items-center justify-between gap-3 xl:flex-col xl:items-end xl:justify-start">
+              <label className="flex min-h-11 items-center gap-3 text-sm text-[var(--muted)] xl:order-3"><span>Eventuell</span><input type="checkbox" role="switch" aria-label={`${customer.companyName} als eventuell markieren`} checked={customer.eventuell ?? false} disabled={Boolean(eventuellBusy)} onChange={(event) => void toggleEventuell(customer.id, event.target.checked)} className="switch"/></label>
               <label className="flex min-h-11 items-center gap-3 text-sm text-[var(--muted)] xl:order-2"><span>Provision</span><input type="checkbox" role="switch" aria-label={`Provision für ${customer.companyName}`} checked={commissionStates[customer.id] ?? false} disabled={!manageCommission || Boolean(commissionBusy)} onChange={(event) => void toggleCommission(customer.id,event.target.checked)} className="switch"/></label>
               <div className="flex gap-2 xl:-mt-1.5">
                 <button onClick={() => edit(customer)} aria-label="Kunde bearbeiten" title={`${customer.companyName} bearbeiten`} className="icon-button"><Pencil size={15} strokeWidth={1.6}/></button>
                 <button onClick={() => remove(customer.id)} aria-label="Kunde löschen" title={`${customer.companyName} löschen`} className="icon-button hover:!text-[var(--coral)]"><Trash2 size={15} strokeWidth={1.6}/></button>
               </div>
             </div>
-          </article>) : <EmptyState icon={Users} title="Noch keine Kunden erfasst." text="Erfasse den ersten Kunden mit seinen Einnahmen."/>}
+          </article>) : customers.length ? <EmptyState icon={Users} title="Keine Kunden in diesem Filter." text="Wähle oben einen anderen Status."/> : <EmptyState icon={Users} title="Noch keine Kunden erfasst." text="Erfasse den ersten Kunden mit seinen Einnahmen."/>}
       </div>
     </div>
 
@@ -170,6 +189,7 @@ export default function CustomersPage() {
         <MoneyField label="Betrag" value={form.oneTimeRevenue} onChange={(value) => set("oneTimeRevenue", value)}/>
         <Field label="Zahlungsdatum" type="date" required={form.oneTimeRevenue > 0} value={form.oneTimeRevenueDate ?? ""} onChange={(value) => set("oneTimeRevenueDate", value)}/>
       </FieldGroup>
+      <label className="flex items-center justify-between gap-4 text-sm"><span><span className="font-medium">Eventuell</span><span className="block text-[var(--muted)]">Noch nicht fix unterschrieben – wird nicht in Umsatz und Übersicht gezählt.</span></span><input type="checkbox" role="switch" checked={form.eventuell ?? false} onChange={(event) => set("eventuell", event.target.checked)} className="switch"/></label>
       <label className="block"><span className={fieldLabel}>Notizen</span><textarea rows={3} value={form.notes ?? ""} onChange={(event) => set("notes", event.target.value)} className="field"/></label>
     </FormDialog>}
   </WorkspaceShell>;

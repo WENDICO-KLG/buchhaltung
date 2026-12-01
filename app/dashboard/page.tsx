@@ -19,7 +19,7 @@ import { canAccessPage, getActiveCompany, getDashboardCommissions } from "@/lib/
 import type { DashboardCommission } from "@/lib/company";
 import { paidSocialMediaExpensesInRange } from "@/lib/social-media";
 import type { SocialMediaOrder } from "@/lib/social-media";
-import { addMonths, customerOneTimeRevenue, customerRecurringRevenue, invoiceNet, invoiceTotal, lastDayOfMonth, monthKeysBetween, recurringExpenseMonthlyAmount, todayKey } from "@/lib/utils";
+import { addMonths, countedCustomers, customerOneTimeRevenue, customerRecurringRevenue, invoiceNet, invoiceTotal, lastDayOfMonth, monthKeysBetween, recurringExpenseMonthlyAmount, todayKey } from "@/lib/utils";
 import type { Customer, Expense, Invoice, MonthlyGoal, Prospect } from "@/types";
 
 type Range = { from: string; to: string };
@@ -76,7 +76,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     Promise.all([getInvoices(), getExpenses(), getCustomers(), getDashboardCommissions(), getSocialMediaOrders()])
-      .then(([invoiceData, expenseData, customerData, commissionData, socialMediaData]) => { setInvoices(invoiceData); setExpenses(expenseData); setCustomers(customerData); setCommissions(commissionData); setSocialMediaOrders(socialMediaData); })
+      .then(([invoiceData, expenseData, customerData, commissionData, socialMediaData]) => { setInvoices(invoiceData); setExpenses(expenseData); setCustomers(countedCustomers(customerData)); setCommissions(commissionData); setSocialMediaOrders(socialMediaData); })
       .catch(() => { setLoadFailed(true); setError("Finanzdaten konnten nicht geladen werden."); })
       .finally(() => setLoading(false));
   }, []);

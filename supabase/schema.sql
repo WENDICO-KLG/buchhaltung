@@ -118,6 +118,7 @@ alter table public.customers add column if not exists monthly_start_date date;
 alter table public.customers add column if not exists monthly_end_date date;
 alter table public.customers add column if not exists billing_interval text not null default 'monthly';
 alter table public.customers add column if not exists one_time_revenue_date date;
+alter table public.customers add column if not exists eventuell boolean not null default false;
 
 create table if not exists public.prospects (
   id text primary key,
